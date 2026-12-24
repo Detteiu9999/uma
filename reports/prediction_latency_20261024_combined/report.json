@@ -1,0 +1,87 @@
+{
+  "measured_at_jst": "2026-10-24T11:15:18.852534+09:00",
+  "date": "20261024",
+  "model_directory": "E:\\uma\\models\\winner_rank\\versions\\20261024_110701_38893884",
+  "model_sha256": "b9f80bb1ad9053b93a38efc6003716841726984f4644004dc07206a85b099b7f",
+  "training_max_year": 2026,
+  "coefficients": [
+    1.0219017264323471,
+    0.0
+  ],
+  "model_load_seconds": 0.10912709997501224,
+  "race_codes": [
+    "2605040812",
+    "2604040310",
+    "2604040312",
+    "2608040808"
+  ],
+  "repeats_per_race": 3,
+  "saved_only": false,
+  "successful_trials": 12,
+  "failed_trials": 0,
+  "pure_prediction": {
+    "samples": 40,
+    "min_seconds": 0.204841100028716,
+    "median_seconds": 0.24921399995218962,
+    "p95_seconds": 0.28551046501379457,
+    "max_seconds": 0.3295975999208167
+  },
+  "pipeline_stages": {
+    "odds_seconds": {
+      "samples": 12,
+      "min_seconds": 2.048084400012158,
+      "median_seconds": 2.4875719499541447,
+      "p95_seconds": 3.08327736503561,
+      "max_seconds": 3.095105500076897
+    },
+    "prediction_seconds": {
+      "samples": 12,
+      "min_seconds": 0.3499860001029446,
+      "median_seconds": 0.37935190001735464,
+      "p95_seconds": 0.42693815999082285,
+      "max_seconds": 0.4288184999022633
+    },
+    "suggestion_seconds": {
+      "samples": 12,
+      "min_seconds": 0.0139991000760346,
+      "median_seconds": 0.0459964500041678,
+      "p95_seconds": 0.09437604497070418,
+      "max_seconds": 0.099720999947749
+    },
+    "pre_vote_seconds": {
+      "samples": 12,
+      "min_seconds": 2.415198199916631,
+      "median_seconds": 2.89243050001096,
+      "p95_seconds": 3.5574402099940925,
+      "max_seconds": 3.5875184999313205
+    },
+    "full_seconds": {
+      "samples": 12,
+      "min_seconds": 2.418251399998553,
+      "median_seconds": 2.89571385004092,
+      "p95_seconds": 3.560771445056889,
+      "max_seconds": 3.5905430000275373
+    }
+  },
+  "minimum_ipat_budget_after_1s_polling": 20.41248150006868,
+  "deadline_assumption": "IPAT closes 60 seconds before scheduled start; process begins 85 seconds before start",
+  "ipat_vote_measured": false,
+  "authenticated_ipat_requests": 0,
+  "purchases": 0,
+  "ipat_request_count_when_logged_in": 2,
+  "ipat_request_count_when_stale": 5,
+  "jra_request_timeout_seconds": 20,
+  "ipat_request_timeout_seconds": 30,
+  "limitations": [
+    "IPAT confirmation/commit network latency is not measured",
+    "relogin, shared-session lock waits and network tails can consume the remaining budget",
+    "small sample timing outside the exact closing-time peak is not a deadline guarantee",
+    "Discord is excluded: production purchases before sending Discord messages"
+  ],
+  "source_reports": [
+    "reports\\prediction_latency_20261024_2026model",
+    "reports\\prediction_latency_20261024_betcase"
+  ],
+  "combined_at_jst": "2026-10-24T11:20:04.099181+09:00",
+  "trials_with_bet_candidates": 3
+}

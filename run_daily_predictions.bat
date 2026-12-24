@@ -35,14 +35,15 @@ echo.
 echo ============================================================
 echo  [3/3] Generate today's predictions
 echo ============================================================
-python -X utf8 predict_model.py --predict-only
+python -u -X utf8 predict_model.py --predict-only --skip-unavailable-odds
 if errorlevel 1 (
     echo [ERROR] predict_model.py failed.
     goto ERROR
 )
 
 echo.
-echo Done: prediction CSV files saved to predictions.
+echo Done: available prediction CSV files saved to predictions.
+echo Races with unavailable odds will be predicted by the live scheduler.
 popd
 endlocal
 exit /b 0

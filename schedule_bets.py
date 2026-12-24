@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from production_policy import purchase_excluded
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
@@ -15,7 +16,7 @@ from bs4 import BeautifulSoup
 
 from discord_webhook_url import DISCORD_SCHEDULE_WEBHOOK_URL, DISCORD_WEBHOOK_URL
 from fetch_odds import PLACE_NAMES, fetch_live_race_odds, normalize_race_id
-from ipat_auto_bet import IpatError, IpatSession, buy_race_bets
+from ipat_auto_bet import IpatError, IpatSession, IpatSubmissionUnknown, buy_race_bets
 from suggest_bets import Horse, suggest_for_race
 
 JST = timezone(timedelta(hours=9))
@@ -23,8 +24,8 @@ BASE_DIR = Path(__file__).resolve().parent
 NETKEIBA_URL = "https://race.netkeiba.com/race/shutuba.html"
 NETKEIBA_RESULT_URL = "https://race.netkeiba.com/race/result.html"
 RESULT_WAIT_MINUTES = 60  # 最終レース発走後に結果取得を待つ上限時間
-AUTO_BET_YEN = 300  # 自動購入の1点あたり金額
-NOTIFY_BEFORE_MINUTES = 3  # 買い目通知・自動購入を行うタイミング（発走N分前）
+AUTO_BET_YEN = 500  # 自動購入の1点あたり金額
+NOTIFY_BEFORE_SECONDS = 75  # 買い目通知・自動購入を行うタイミング（発走1分15秒前・締切15秒前）
 
 @dataclass(frozen=True)
 class Race:
@@ -277,6 +278,7 @@ def build_schedule_messages(races):
 
 def post_schedule(races, webhook, base_dir=BASE_DIR):
     """本日のレーススケジュール（発走時刻順）をスケジュール用チャンネルに投稿する。"""
+    races = [race for race in races if not race.is_obstacle]
     if not races:
         return
     first_start = min(race.start for race in races)
@@ -292,14 +294,14 @@ def post_schedule(races, webhook, base_dir=BASE_DIR):
     print("本日のスケジュールをDiscordに投稿しました", flush=True)
 
 
-def build_summary_messages(date, race_by_id, per_race, missing):
+def build_summary_messages(date, race_by_id, per_race, missing, mode_text=None):
     total_points = sum(result["points"] for _, result in per_race)
     total_bet = sum(result["bet"] for _, result in per_race)
     total_return = sum(result["return"] for _, result in per_race)
     total_hits = sum(result["hit_count"] for _, result in per_race)
     lines = []
     if total_points:
-        lines.append("全買い目を100円ずつ購入したと仮定")
+        lines.append(mode_text or "全買い目を100円ずつ購入したと仮定")
         lines.append(f"購入: {total_points}点 {total_bet:,}円 / 的中: {total_hits}点")
         lines.append(f"払戻: {total_return:,}円 / 収支: {total_return - total_bet:+,}円")
         lines.append(f"回収率: {total_return / total_bet * 100:.1f}%")
@@ -329,6 +331,7 @@ def build_summary_messages(date, race_by_id, per_race, missing):
 def summarize_day(races, webhook, base_dir=BASE_DIR, now=None, sleep=time.sleep):
     """全レース終了後に、投稿した全買い目を100円ずつ購入したと仮定した
     本日の収支・回収率をDiscordに投稿する。"""
+    races = [race for race in races if not race.is_obstacle]
     if not races:
         return
     now = now or (lambda: datetime.now(JST))
@@ -339,17 +342,35 @@ def summarize_day(races, webhook, base_dir=BASE_DIR, now=None, sleep=time.sleep)
         return
     race_by_id = {race.race_id: race for race in races}
     bets_by_race = {}
+    stakes_by_race = {}
+    unknown_votes = []
+    balanced_shadows = {}
+    balanced_runtime_dirs = {}
+    actual_mode = False
     for race in races:
         race_state_path = state_path.parent / f"{race.race_id}.json"
         if race_state_path.exists():
             race_state = json.loads(race_state_path.read_text(encoding="utf-8"))
+            shadow = (race_state.get('pacing') or {}).get('shadow_base_bets')
+            if shadow:
+                balanced_shadows[race.race_id] = shadow
+                balanced_runtime_dirs[race.race_id] = race_state.get('balanced_runtime_dir', str(Path(base_dir)/'models/diverse_rank/balanced_runtime'))
+            if race_state.get('auto_bet_requested'):
+                actual_mode = True
+                if race_state.get('auto_bet_status') != 'confirmed':
+                    if race_state.get('auto_bet_status') == 'unknown':
+                        unknown_votes.append(race.race_id)
+                    continue
+                stakes_by_race[race.race_id] = int(race_state.get('stake_per_ticket_yen', AUTO_BET_YEN))
             if race_state.get("bets"):
                 bets_by_race[race.race_id] = race_state["bets"]
+    if actual_mode:
+        bets_by_race = {rid: bets for rid, bets in bets_by_race.items() if rid in stakes_by_race}
     results = {}
     deadline = last_start + timedelta(minutes=RESULT_WAIT_MINUTES)
     with requests.Session() as session:
         session.headers["User-Agent"] = "Mozilla/5.0"
-        pending = set(bets_by_race)
+        pending = set(bets_by_race) | set(balanced_shadows)
         while pending:
             for race_id in sorted(pending):
                 try:
@@ -366,9 +387,21 @@ def summarize_day(races, webhook, base_dir=BASE_DIR, now=None, sleep=time.sleep)
                 break
         if pending:
             print(f"結果を取得できなかったレース: {', '.join(sorted(pending))}", flush=True)
-        per_race = [(race_id, evaluate_bets(bets, results[race_id]))
+        if balanced_shadows:
+            from balanced_selection import record_outcomes
+            for race_id, shadow in balanced_shadows.items():
+                if race_id in results:
+                    try:
+                        record_outcomes(balanced_runtime_dirs[race_id], race_id[-10:],
+                            race_by_id[race_id].start.strftime('%Y%m%d'), shadow, results[race_id])
+                    except (OSError, ValueError) as exc:
+                        log_race_event(race_id, f'月次選別用shadow結果の保存失敗 ({type(exc).__name__})')
+        per_race = [(race_id, evaluate_bets(bets, results[race_id], stakes_by_race.get(race_id, 100)))
                     for race_id, bets in sorted(bets_by_race.items()) if race_id in results]
-        messages = build_summary_messages(last_start, race_by_id, per_race, sorted(pending))
+        messages = build_summary_messages(last_start, race_by_id, per_race, sorted(pending),
+            'IPAT購入確認済み記録の実購入額で集計' if actual_mode else None)
+        if unknown_votes:
+            messages.append('投票成否未確認のため集計対象外: '+', '.join(unknown_votes)+'。IPAT購入履歴を確認してください。')
         for message in messages:
             send_discord(webhook, message, session)
     state["done"] = True
@@ -376,58 +409,198 @@ def summarize_day(races, webhook, base_dir=BASE_DIR, now=None, sleep=time.sleep)
     print("本日の回収率をDiscordに投稿しました", flush=True)
 
 
+def log_race_event(race_id, message):
+    print(f"[{datetime.now(JST):%Y-%m-%d %H:%M:%S} JST] [{race_id}] {message}", flush=True)
+
+
+def model_method(model):
+    meta = getattr(model, 'meta', None)
+    return meta.get('method', 'winner_rank') if isinstance(meta, dict) else 'winner_rank'
+
+
 def auto_bet_race(race, state, state_path, yen=AUTO_BET_YEN, session=None):
+    from diverse_pacing import file_lock
+    with file_lock(Path(state_path).with_suffix('.vote.lock')):
+        if Path(state_path).exists():
+            saved = json.loads(Path(state_path).read_text(encoding='utf-8'))
+            state.clear()
+            state.update(saved)
+        return _auto_bet_race_locked(race, state, state_path, yen, session)
+
+
+def _auto_bet_race_locked(race, state, state_path, yen=AUTO_BET_YEN, session=None):
     """提案済みの買い目をIPATで自動購入する。障害レースは購入しない。
     結果メッセージ（Discord通知用）を返す。未実施なら None。"""
+    if purchase_excluded(race.race_id):
+        state['purchase_excluded'] = True
+        state['purchase_exclusion_reason'] = '福島は購入対象外'
+        save_state(state_path, state)
+        return None
     if state.get("auto_bet_done"):
         return None
+    if state.get('auto_bet_started_at'):
+        state['auto_bet_done'], state['auto_bet_status'] = True, 'unknown'
+        state['auto_bet_result'] = '前回の投票成否が未確認のため再送しません。IPAT購入履歴を確認してください。'
+        save_state(state_path, state)
+        return state['auto_bet_result']
     if race.is_obstacle:
         state["auto_bet_done"] = True
         state["auto_bet_result"] = "障害レースのため自動購入しません"
         save_state(state_path, state)
-        print(f"[{race.race_id}] 障害レースのため自動購入スキップ", flush=True)
+        log_race_event(race.race_id, "障害レースのため自動購入スキップ")
         return None
     bets = state.get("bets") or []
     if not bets:
         state["auto_bet_done"] = True
         state["auto_bet_result"] = "買い目なしのため自動購入なし"
         save_state(state_path, state)
+        log_race_event(race.race_id, "買い目なしのため自動購入スキップ")
         return None
+    if state.get('model') == 'diverse_rank':
+        cap = 2 if state.get('purchase_mode') == 'profit_priority' else 1
+        if len(bets) > cap or yen != 500 or state.get('max_tickets_per_race', cap) != cap:
+            raise ValueError(f'本番購入方式は1点500円・1レース最大{cap}点です')
+    state['auto_bet_started_at'] = datetime.now(JST).isoformat()
+    state['auto_bet_requested'], state['stake_per_ticket_yen'] = True, yen
+    state['auto_bet_status'] = 'submitting'
+    save_state(state_path, state)
+    log_race_event(race.race_id, f"IPAT自動購入開始（{len(bets)}点・1点{yen:,}円）")
+    vote_started = time.perf_counter()
+    request_log = getattr(session, "request_timings", None)
+    request_offset = len(request_log) if isinstance(request_log, list) else None
     try:
         points = buy_race_bets(race.race_id, bets, yen=yen, session=session)
+        if points != len(bets):
+            raise IpatSubmissionUnknown('投票点数の確認結果が一致しません')
+    except IpatSubmissionUnknown as exc:
+        state['auto_bet_done'], state['auto_bet_status'] = True, 'unknown'
+        state['auto_bet_result'] = str(exc)
+        save_state(state_path, state)
+        log_race_event(race.race_id, 'IPAT投票成否が未確認のため自動再送を停止')
+        return state['auto_bet_result']
     except (IpatError, requests.RequestException, ValueError) as exc:
-        # 購入失敗は状態を保存せず、呼び出し側の再試行に委ねる
+        log_race_event(race.race_id, f"IPAT自動購入失敗 ({type(exc).__name__}: {exc})")
+        state.pop('auto_bet_started_at', None)
+        state['auto_bet_status'] = 'failed_before_confirmation'
+        save_state(state_path, state)
         raise RuntimeError(f"自動購入失敗: {exc}") from None
+    finally:
+        timings = state.setdefault("timings", {})
+        timings["vote_seconds"] = time.perf_counter()-vote_started
+        if request_offset is not None:
+            timings["ipat_requests"] = request_log[request_offset:]
+            timings["ipat_http_seconds"] = sum(r["seconds"] for r in timings["ipat_requests"])
+        save_state(state_path, state)
+    log_race_event(race.race_id, f"IPAT自動購入完了（{points}点 {points * yen:,}円）")
     state["auto_bet_done"] = True
+    state['auto_bet_status'], state['auto_bet_points'] = 'confirmed', points
     state["auto_bet_result"] = f"IPATで {points}点 {points * yen:,}円を自動購入しました"
+    balance_yen = getattr(points, "balance_yen", None)
+    state["ipat_balance_yen"] = balance_yen
+    balance_text = f"{balance_yen:,}円" if balance_yen is not None else "取得できませんでした"
+    state["auto_bet_result"] += f"\n即PAT残高（購入後・購入限度額）: {balance_text}"
     save_state(state_path, state)
-    print(f"[{race.race_id}] {state['auto_bet_result']}", flush=True)
     return state["auto_bet_result"]
 
 
-def process_race(race, webhook, base_dir=BASE_DIR, now=None, auto_bet=False, ipat_session=None):
+def process_race(race, webhook, base_dir=BASE_DIR, now=None, auto_bet=False, ipat_session=None,
+                 winner_model=None):
+    if race.is_obstacle:
+        return
+    from diverse_pacing import file_lock
+    path = Path(base_dir)/'suggestions/discord_state'/f'{race.race_id}.process.lock'
+    with file_lock(path, timeout=180.):
+        return _process_race_locked(race, webhook, base_dir, now, auto_bet, ipat_session, winner_model)
+
+
+def _process_race_locked(race, webhook, base_dir=BASE_DIR, now=None, auto_bet=False, ipat_session=None,
+                         winner_model=None):
+    # 保存済みの未送信メッセージも含め、障害レースは通知・自動購入しない。
+    if race.is_obstacle:
+        return
     now = now or (lambda: datetime.now(JST))
     state_path = Path(base_dir) / "suggestions" / "discord_state" / f"{race.race_id}.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if state.get("done") or now() >= race.start:
         return
+    processing_started = time.perf_counter()
     if "messages" not in state:
+        timings = {}
+        pacing_record = None
+        phase = "予測CSV読み込み"
         try:
-            horses = load_race_horses(race.race_id, base_dir)
+            horses = load_race_horses(race.race_id, base_dir) if winner_model is None else None
+            phase = "オッズ取得"
+            log_race_event(race.race_id, "オッズ取得開始（JRA）")
+            stage_started = time.perf_counter()
             odds = fetch_live_race_odds(race.race_id, race.start.strftime("%Y%m%d"), base_dir)
-            bets = suggest_for_race(horses, odds, 1.0, discord_only=True)
+            timings["odds_seconds"] = time.perf_counter()-stage_started
+            log_race_event(race.race_id, "オッズ取得完了（JRA）")
+            phase = "買い目計算・通知文作成"
+            stage_started = time.perf_counter()
+            if winner_model is None:
+                timings["prediction_seconds"] = 0.0
+                bets = suggest_for_race(horses, odds, 1.0, discord_only=True)
+            else:
+                diverse = model_method(winner_model) == 'diverse_rank'
+                if diverse:
+                    predicted = winner_model.predict_live(race.race_id, odds, base_dir,
+                                                         race_date=race.start.strftime('%Y%m%d'))
+                else:
+                    predicted = winner_model.predict_live(race.race_id, odds, base_dir)
+                timings["prediction_seconds"] = time.perf_counter()-stage_started
+                fallback_meta = predicted.attrs.get("winner_rank", {}) if diverse else {}
+                if fallback_meta.get("body_weight_fallback"):
+                    log_race_event(race.race_id, "当日の馬体重が得られないため、馬体重なしモデルで予測 "
+                                   f"({fallback_meta.get('body_weight_fallback_reason', '')})")
+                stage_started = time.perf_counter()
+                if diverse:
+                    from diverse_pacing import PacingBook
+                    bets, pacing_record = PacingBook(base_dir, winner_model).decide(
+                        predicted, odds, race.start.strftime('%Y%m%d'), persist=True)
+                else:
+                    horses = [Horse(row) for row in predicted.to_dict("records")]
+                    bets = suggest_for_race(horses, odds, 1.0, discord_only=True,
+                                            stage_exponents=winner_model.exponents)
+            timings["suggestion_seconds"] = time.perf_counter()-stage_started
             messages = build_messages(race, bets)
         except Exception as exc:
-            print(f"[{race.race_id}] 取得・計算失敗 ({type(exc).__name__})")
+            log_race_event(race.race_id, f"{phase}失敗 ({type(exc).__name__})")
             bets = []
             messages = build_messages(race, [], "予測CSV・最新オッズの取得または計算に失敗しました。ログを確認してください")
-        state = {"messages": messages, "bets": bets, "sent": 0, "done": False}
+        state = {"messages": messages, "bets": bets, "sent": 0, "done": False, "timings": timings}
+        if winner_model is not None:
+            state["model"] = model_method(winner_model)
+            state["model_sha256"] = winner_model.sha256
+            if state['model'] == 'diverse_rank':
+                state['stake_per_ticket_yen'] = winner_model.policy['stake_yen']
+                state['purchase_mode'] = winner_model.policy.get('mode', 'five_pool')
+                state['purchase_policy'] = winner_model.policy.get('name', 'five_pool')
+                state['max_tickets_per_race'] = winner_model.policy['race_cap']
+                state['pacing'] = pacing_record
+                if pacing_record and pacing_record.get('body_weight_fallback'):
+                    state['body_weight_fallback'] = True
+                    state['fallback_model_sha256'] = pacing_record['fallback_model_sha256']
+                if hasattr(winner_model, 'balanced_selector'):
+                    state['balanced_runtime_dir'] = str(winner_model.balanced_selector.runtime_dir)
         save_state(state_path, state)
+    timings = state.setdefault("timings", {})
+    timings["pre_vote_seconds"] = time.perf_counter()-processing_started
     if auto_bet and not state.get("auto_bet_done"):
-        result = auto_bet_race(race, state, state_path, session=ipat_session)
+        state['auto_bet_requested'] = True
+        save_state(state_path, state)
+        result = auto_bet_race(race, state, state_path, yen=state.get('stake_per_ticket_yen', AUTO_BET_YEN), session=ipat_session)
         if result:
             state["messages"] = state["messages"] + [result]
             save_state(state_path, state)
+    timings["through_vote_seconds"] = time.perf_counter()-processing_started
+    save_state(state_path, state)
+    log_race_event(race.race_id, "処理時間: "
+                   f"オッズ={timings.get('odds_seconds', 0):.3f}s "
+                   f"予測・CSV={timings.get('prediction_seconds', 0):.3f}s "
+                   f"買い目={timings.get('suggestion_seconds', 0):.3f}s "
+                   f"投票={timings.get('vote_seconds', 0):.3f}s "
+                   f"処理合計={timings['through_vote_seconds']:.3f}s")
     with requests.Session() as session:
         while state["sent"] < len(state["messages"]):
             if now() >= race.start:
@@ -440,15 +613,28 @@ def process_race(race, webhook, base_dir=BASE_DIR, now=None, auto_bet=False, ipa
 
 
 def due(race, now):
-    return race.start - timedelta(minutes=NOTIFY_BEFORE_MINUTES) <= now < race.start
+    return race.start - timedelta(seconds=NOTIFY_BEFORE_SECONDS) <= now < race.start
 
 
 def main():
-    parser = argparse.ArgumentParser(description=f"CSV_predictのレーススケジュールを別チャンネルに投稿し、発走{NOTIFY_BEFORE_MINUTES}分前に買い目をDiscord通知、全レース終了後に本日の回収率を投稿（JST）")
+    parser = argparse.ArgumentParser(description=f"CSV_predictのレーススケジュールを別チャンネルに投稿し、発走{NOTIFY_BEFORE_SECONDS // 60}分{NOTIFY_BEFORE_SECONDS % 60}秒前に買い目をDiscord通知、全レース終了後に本日の回収率を投稿（JST）")
     parser.add_argument("--list", action="store_true", help="発走日時を取得・表示して終了（送信なし）")
     parser.add_argument("--auto-bet", action="store_true",
                         help=f"提案した買い目をIPATで{AUTO_BET_YEN}円ずつ自動購入する（障害レースは除く）")
+    parser.add_argument("--model", choices=("diverse_rank", "winner_rank", "legacy"), default="diverse_rank")
+    parser.add_argument("--model-dir", type=Path)
     args = parser.parse_args()
+    winner_model = None
+    if args.model in ('diverse_rank', 'winner_rank') and not args.list:
+        try:
+            if args.model == 'diverse_rank':
+                from diverse_rank import DiverseRank, MODEL_DIR
+                winner_model = DiverseRank(args.model_dir or MODEL_DIR)
+            else:
+                from winner_rank import WinnerRank
+                winner_model = WinnerRank(args.model_dir or BASE_DIR/'models/winner_rank')
+        except (OSError, ValueError) as exc:
+            parser.error(f"{args.model}を読み込めません: {exc}。python predict_model.py --train を実行してください")
     webhook = None
     schedule_webhook = None
     if not args.list:
@@ -474,8 +660,8 @@ def main():
         for race_id in discover_race_ids(BASE_DIR / "CSV_predict"):
             try:
                 race = fetch_schedule(race_id, session)
-                note = "（障害レース: 自動購入対象外）" if race.is_obstacle else ""
-                print(f"{race.label}{note} / 実行 {race.start - timedelta(minutes=NOTIFY_BEFORE_MINUTES):%H:%M}", flush=True)
+                note = "（障害レース: Discord通知・自動購入対象外）" if race.is_obstacle else ""
+                print(f"{race.label}{note} / 実行 {race.start - timedelta(seconds=NOTIFY_BEFORE_SECONDS):%H:%M:%S}", flush=True)
                 races.append(race)
             except Exception as exc:
                 print(f"[{race_id}] 発走日時取得失敗 ({type(exc).__name__})", flush=True)
@@ -485,14 +671,18 @@ def main():
         raise SystemExit("発走日時を取得できないレースがあります。確認後、再実行してください。")
     if args.list:
         return
+    pending = {race.race_id: race for race in races if not race.is_obstacle and race.start > datetime.now(JST)}
+    if not pending:
+        print('未来の対象レースがないため、通知・投票処理を終了します', flush=True)
+        return
     if schedule_webhook:
         post_schedule(races, schedule_webhook)
     else:
         print("DISCORD_SCHEDULE_WEBHOOK_URL 未設定のためスケジュール投稿をスキップします", flush=True)
-    if args.auto_bet and any(race.is_obstacle for race in races):
-        print("障害レースは自動購入の対象外です", flush=True)
+    if any(race.is_obstacle for race in races):
+        print("障害レースはDiscord通知・自動購入の対象外です", flush=True)
     ipat_session = None
-    if args.auto_bet:
+    if args.auto_bet and any(not purchase_excluded(r.race_id) for r in pending.values()):
         # 1日1回だけログインし、全レースの購入でセッションを共有する
         # （セッション切れ時は buy_race_bets が再ログインして1回だけ再試行する）
         ipat_session = IpatSession()
@@ -503,7 +693,6 @@ def main():
                 f"IPATログインに失敗しました ({type(exc).__name__}: {exc})。"
                 "ipat_login_info.py を確認してください。")
         print("IPATにログインしました（自動購入モード）", flush=True)
-    pending = {race.race_id: race for race in races if race.start > datetime.now(JST)}
     running = {}
     retry_at = {}
     with ThreadPoolExecutor(max_workers=4) as executor:
@@ -516,7 +705,7 @@ def main():
                         future.result()
                         pending.pop(race_id, None)
                     except Exception as exc:
-                        print(f"[{race_id}] 通知処理失敗 ({type(exc).__name__}: {exc})。30秒後に再試行", flush=True)
+                        log_race_event(race_id, f"通知処理失敗 ({type(exc).__name__}: {exc})。30秒後に再試行")
                         retry_at[race_id] = now + timedelta(seconds=30)
             for race_id, race in list(pending.items()):
                 if race_id in running:
@@ -526,7 +715,8 @@ def main():
                     del pending[race_id]
                 elif due(race, now) and now >= retry_at.get(race_id, now):
                     running[race_id] = executor.submit(
-                        process_race, race, webhook, BASE_DIR, None, args.auto_bet, ipat_session)
+                        process_race, race, webhook, BASE_DIR, None, args.auto_bet, ipat_session,
+                        winner_model)
             if pending or running:
                 time.sleep(1)
     if ipat_session is not None:

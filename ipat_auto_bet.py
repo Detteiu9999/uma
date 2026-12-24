@@ -35,6 +35,7 @@ import threading
 import time
 
 import requests
+from bs4 import BeautifulSoup
 
 from ipat_login_info import IPAT_PASSCODE, IPAT_PARS_ID, IPAT_USER_ID
 
@@ -43,7 +44,7 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
 
 MAX_BET_SLOTS = 255
-UNIT_YEN = 300  # 1点あたりの購入金額（デフォルト）
+UNIT_YEN = 500  # 1点あたりの購入金額（デフォルト）
 SESSION_MAX_IDLE_SECONDS = 15 * 60  # 共有セッションを使い回す上限（これを超えたら再ログイン）
 
 # 場コード（race_id の4-5桁目）→ IPAT 場コード文字
@@ -63,6 +64,29 @@ class IpatSessionExpired(IpatError):
     """セッション切れと判断できるエラー（再ログインで回復可能）。
     _form_fields は pw_742（購入確定）送信前の処理でのみ使われるため、
     このエラーの再試行で二重購入が発生することはない。"""
+
+
+class IpatSubmissionUnknown(IpatError):
+    """The final purchase request may have succeeded; never blindly resend it."""
+
+
+class IpatPurchaseResult(int):
+    """確定口数（従来の整数と互換）と、購入完了時の購入限度額（円）。"""
+
+    def __new__(cls, points, balance_yen=None):
+        result = super().__new__(cls, points)
+        result.balance_yen = balance_yen
+        return result
+
+
+def _balance_yen(html):
+    """IPATのzjは先頭5桁が残件数、続く10桁が購入限度額（円）。"""
+    soup = BeautifulSoup(html, "html.parser")
+    field = soup.find("input", attrs={"name": re.compile(r"^zj$", re.I)})
+    value = field.get("value", "") if field else ""
+    if not re.fullmatch(r"[0-9]{15}", value):
+        return None
+    return int(value[5:15])
 
 
 def _form_fields(html, form_name):
@@ -165,6 +189,7 @@ class IpatSession:
         self.meetings = []  # [{letter, jyo_char, week_char, kai, day, jyo_index}, ...]
         self._s_fields = None
         self.logged_in_at = None  # 最終ログイン時刻（time.monotonic）
+        self.request_timings = []  # Endpoint names and elapsed seconds only; no credentials/payloads.
         # 共有セッション時に pw_741→pw_742 の投票シーケンスをレース間で直列化するロック
         # （投票一覧はセッション単位でサーバー側に保持されるため、同時実行すると混ざる）
         self.lock = threading.Lock()
@@ -172,13 +197,23 @@ class IpatSession:
     # -- ページ遷移 ----------------------------------------------------------
 
     def _get_text(self, url, **kwargs):
-        response = self.http.get(url, timeout=30, **kwargs)
+        started = time.perf_counter()
+        try:
+            response = self.http.get(url, timeout=30, **kwargs)
+        finally:
+            self.request_timings.append({"method": "GET", "endpoint": url.rsplit("/", 1)[-1],
+                                         "seconds": time.perf_counter()-started})
         response.raise_for_status()
         response.encoding = "euc-jp"
         return response.text
 
     def _post_text(self, url, data, **kwargs):
-        response = self.http.post(url, data=data, timeout=30, **kwargs)
+        started = time.perf_counter()
+        try:
+            response = self.http.post(url, data=data, timeout=30, **kwargs)
+        finally:
+            self.request_timings.append({"method": "POST", "endpoint": url.rsplit("/", 1)[-1],
+                                         "seconds": time.perf_counter()-started})
         response.raise_for_status()
         response.encoding = "euc-jp"
         return response.text
@@ -258,8 +293,11 @@ class IpatSession:
 
     def place_bets(self, meeting, race_number, combos, yen=UNIT_YEN):
         """1レース分の買い目を投票する。
-        combos: [(式別, 番号タプル), ...]（番号は馬番 or 枠番）
-        戻り値: 確定した点数。"""
+        combos: [(式別, 番号タプル), ...] または (式別, 番号タプル, 口数)。
+        番号は馬番 or 枠番。yenは1口の金額。
+        戻り値は確定口数と購入後残高を持つIpatPurchaseResult（整数互換）。"""
+        if str(meeting.get('jyo_char', '')).upper() == '3':
+            raise IpatError('福島は購入対象外です')
         if not combos:
             return 0
         if len(combos) > MAX_BET_SLOTS:
@@ -272,8 +310,18 @@ class IpatSession:
         if state[6] != "0":
             raise IpatError(f"このレースは発売中ではありません（{race_number}R, 状態={state[6]}）")
 
+        orders = []
+        for item in combos:
+            if len(item) == 2:
+                bet_type, combo = item
+                units = 1
+            else:
+                bet_type, combo, units = item
+            if type(units) is not int or not 1 <= units <= MAX_BET_SLOTS:
+                raise IpatError('購入口数が不正です')
+            orders.append((bet_type, combo, units))
         nbs = [build_nb(meeting["jyo_char"], meeting["week_char"], race_number,
-                        bet_type, combo, yen) for bet_type, combo in combos]
+                        bet_type, combo, yen*units) for bet_type, combo, units in orders]
 
         data = {f"{i:03d}": "0" for i in range(1, MAX_BET_SLOTS + 1)}
         for i, nb in enumerate(nbs):
@@ -303,21 +351,25 @@ class IpatSession:
         # pw_742_i.cgi へ submit する。FORM0 には 001..255 のスロット input があり、
         # JS が受理済み Nb コード（未使用は "0"）を詰めてから l=s=合計金額(円) を設定する。
         form0 = _form_fields(html, "FORM0")
-        total = yen * len(nbs)
+        total_units = sum(units for _, _, units in orders)
+        total = yen * total_units
         data = {f"{i:03d}": "0" for i in range(1, MAX_BET_SLOTS + 1)}
         for i, nb in enumerate(accepted):
             data[f"{i + 1:03d}"] = nb
         data.update(form0)
         data["l"] = str(total)
         data["s"] = str(total)
-        html = self._post_text(IPAT_BASE + "pw_742_i.cgi", data=data)
+        try:
+            html = self._post_text(IPAT_BASE + "pw_742_i.cgi", data=data)
+        except requests.RequestException as exc:
+            raise IpatSubmissionUnknown('購入確定要求の成否が未確認です。IPAT購入履歴で確認してください') from exc
         # エラーページは <H1>エラー</H1> を持つ（通常ページも文字列「エラー」を
         # 含みうるため H1 タグで判定する。誤検知すると再試行で二重購入になり得る）
         if re.search(r"<H1>エラー</H1>", html):
             raise IpatError("投票実行に失敗しました（pw_742 がエラーを返しました）")
         if not re.search(r'Nb\[0\]\s*=\s*"[^0]', html):
-            raise IpatError("投票結果を確認できません（結果ページに投票内容がありません）")
-        return len(nbs)
+            raise IpatSubmissionUnknown("投票結果を確認できません。再送せずIPAT購入履歴を確認してください")
+        return IpatPurchaseResult(total_units, _balance_yen(html))
 
     def close(self):
         self.http.close()
@@ -349,7 +401,7 @@ def parse_bet_combo(bet_type, combo_text):
     nums = tuple(int(n) for n in match.groups() if n is not None)
     expected = {"単勝": 1, "複勝": 1, "枠連": 2, "馬連": 2, "ワイド": 2,
                 "馬単": 2, "3連複": 3, "3連単": 3}
-    if len(nums) != expected[bet_type] or len(set(nums)) != len(nums):
+    if len(nums) != expected[bet_type] or (bet_type != '枠連' and len(set(nums)) != len(nums)):
         return None
     if bet_type == "枠連":
         if not all(1 <= n <= 8 for n in nums):
@@ -367,8 +419,12 @@ def buy_race_bets(race_id, bets, yen=UNIT_YEN, session=None, sleep=time.sleep):
     bets: [{"式別": ..., "買い目": ...}, ...]
     session に共有セッション（ログイン済み）を渡すとログインを省略する。
     共有セッションが切れていた場合は再ログインして1回だけ再試行する。
-    戻り値: 確定した点数。"""
+    戻り値: 確定した点数（整数互換）。balance_yen属性に購入後の購入限度額を保持。
+    残高を取得できない場合、balance_yenはNone。"""
     place_code, kai, day, race_number = race_id_to_keys(race_id)
+    from production_policy import purchase_excluded
+    if purchase_excluded(race_id):
+        raise IpatError('福島は購入対象外です')
     combos = []
     for bet in bets:
         bet_type = bet.get("式別")
@@ -378,6 +434,14 @@ def buy_race_bets(race_id, bets, yen=UNIT_YEN, session=None, sleep=time.sleep):
         if combo is None:
             raise IpatError(f"買い目を解析できません: {bet_type} {bet.get('買い目')}")
         combos.append((bet_type, combo))
+
+    # Quote routing can make two independently selected 500-yen units point to
+    # one identical order. Submit it once for 1,000 yen without increasing cost.
+    grouped = {}
+    for key in combos:
+        grouped[key] = grouped.get(key, 0)+1
+    if len(grouped) != len(combos):
+        combos = [(kind, combo, units) for (kind, combo), units in grouped.items()]
 
     own_session = session is None
     if own_session:

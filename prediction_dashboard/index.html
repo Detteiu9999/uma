@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>予想的中率 | UMA</title>
+  <link rel="stylesheet" href="/prediction.css">
+  <script src="/prediction.js" defer></script>
+</head>
+<body>
+<main>
+  <header><div><p class="eyebrow">UMA / PREDICTION REPORT</p><h1>予想的中率</h1><p class="muted">予想した確率と、実際の着順を比較。</p></div><div class="refresh"><button id="refresh" type="button">最新の情報に更新</button><label><input id="auto" type="checkbox" checked> 30秒ごとに自動更新</label><small id="updated">読み込み中…</small></div></header>
+  <section class="panel filters" aria-label="集計条件">
+    <label>表示期間<select id="period"><option value="all">全期間</option><option value="month">月ごと</option><option value="year">年ごと</option></select></label>
+    <label id="year-label" hidden>年<select id="year"></select></label>
+    <label id="month-label" hidden>月<select id="month"></select></label>
+    <label>競馬場<select id="place"><option value="">すべて</option></select></label>
+    <label>各確率の予想上位<select id="top"><option value="1">1頭（本命）を評価</option><option value="2">2頭を評価</option><option value="3">3頭を評価</option></select></label>
+    <button id="this-month" type="button" class="secondary">今月</button><button id="this-year" type="button" class="secondary">今年</button>
+  </section>
+  <p id="definition" class="note"></p>
+  <details class="method panel"><summary>的中率の計算方法</summary><ul>
+    <li>「1着確率」「2着以内確率」「3着以内確率」それぞれの高い順に、指定頭数を選びます。同率の場合は馬番が小さい馬を優先します。</li>
+    <li>的中率 = 条件を満たした頭数 ÷ 評価対象頭数 × 100。上位2頭・3頭の場合も、選んだ馬1頭ごとに判定します。</li>
+    <li>結果未確定・予想と結果の馬番不一致はレース全体を保留。取消・除外は分母から除き、次点の馬へは繰り上げません。競走中止・失格は不的中として扱います。</li>
+    <li>同着は公表着順で判定します。「3着以内」は出走頭数にかかわらず3着以内を指します。</li>
+  </ul></details>
+  <div id="error" class="error" role="alert" hidden></div>
+  <p id="sync" class="muted" role="status"></p>
+  <h2 id="report-period" aria-live="polite">予想と結果の比較</h2>
+  <section class="cards" aria-label="予想的中率">
+    <article class="panel card"><h2>1着の的中率</h2><strong id="rate-0">—</strong><div class="meter"><span id="bar-0"></span></div><p id="count-0"></p><small>1着確率の上位馬 → 実際に1着</small></article>
+    <article class="panel card"><h2>2着以内の的中率</h2><strong id="rate-1">—</strong><div class="meter"><span id="bar-1"></span></div><p id="count-1"></p><small>2着以内確率の上位馬 → 実際に2着以内</small></article>
+    <article class="panel card"><h2>3着以内の的中率</h2><strong id="rate-2">—</strong><div class="meter"><span id="bar-2"></span></div><p id="count-2"></p><small>3着以内確率の上位馬 → 実際に3着以内</small></article>
+  </section>
+  <p id="coverage" class="muted"></p>
+  <div class="breakdowns">
+    <section class="panel"><h2>開催日別</h2><div class="table-scroll"><table><thead><tr><th>開催日</th><th>結果判明 / 対象</th><th>1着</th><th>2着以内</th><th>3着以内</th></tr></thead><tbody id="by-date"></tbody></table></div></section>
+    <section class="panel"><h2>競馬場別</h2><div class="table-scroll"><table><thead><tr><th>競馬場</th><th>結果判明 / 対象</th><th>1着</th><th>2着以内</th><th>3着以内</th></tr></thead><tbody id="by-place"></tbody></table></div></section>
+  </div>
+  <section class="panel"><div class="section-heading"><h2>レース別・全馬の比較</h2><label>表示<select id="status"><option value="all">すべて</option><option value="settled">結果判明のみ</option><option value="pending">結果待ちのみ</option></select></label></div><p class="muted">レースを開くと、全馬の予想確率・実着順・各指標の評価対象を確認できます。</p><div id="races"></div></section>
+  <details id="warnings-panel" class="panel" hidden><summary>読み込み・照合に関するお知らせ</summary><ul id="warnings"></ul></details>
+  <footer>予想: predictions/pred_*.csv ・ 結果: CSV_kekka または netkeiba<br>_all_predictions.csv は集計せず、同一レースの二重計上を防ぎます。予想CSVの追加・更新は次回の画面更新で反映されます。</footer>
+</main>
+</body>
+</html>

@@ -1605,6 +1605,10 @@ def run_prediction(model, cat_maps, feature_cols, cat_cols, personnel_stats=None
         out = out.sort_values("1着確率", ascending=False)
         fname = f"pred_{info['年']}_第{info['回']}回{info['競馬場名']}{info['日']}日目_{info['レース番号']}R.csv"
         out.to_csv(os.path.join(output_dir, fname), index=False, encoding="utf-8-sig")
+        # A legacy prediction must never inherit a newer winner_rank sidecar.
+        sidecar = os.path.join(output_dir, ".model_metadata", f"{code}.json")
+        if os.path.exists(sidecar):
+            os.remove(sidecar)
 
     if race_code is not None and not all_results:
         raise SystemExit(f"指定されたURLコードが見つかりません: {race_code}")
@@ -1619,10 +1623,10 @@ def run_prediction(model, cat_maps, feature_cols, cat_cols, personnel_stats=None
 # メイン
 # ============================================================
 def main():
-    global DEVICE, DROP_CAREER, USE_PACE_FEATURES
+    global DEVICE, DROP_CAREER, USE_PACE_FEATURES, PRED_DIR, MODEL_DIR
 
     parser = argparse.ArgumentParser(
-        description="競馬 着順予測モデル（XGBoost LambdaRank / GPU）",
+        description="競馬予測（既定: LightGBM・条件付きXGBoostの収支重視 diverse_rank）",
         formatter_class=argparse.RawTextHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--train", action="store_true", help="CSV_past で学習し直してモデルを保存する")
@@ -1645,10 +1649,45 @@ def main():
                         help="展開（ペース）精緻化特徴を使わない")
     parser.add_argument("--no-mt", action="store_true",
                         help="1着分類器ブレンドを使わない（互換オプション）")
+    parser.add_argument("--model", choices=("diverse_rank", "winner_rank", "legacy"), default="diverse_rank",
+                        help="使用モデル（既定: 収支重視のdiverse_rank）")
+    parser.add_argument("--model-dir", help="学習済みモデルの保存先")
+    parser.add_argument("--input-dir", help="出馬表CSVのフォルダ（既定: CSV_predict）")
+    parser.add_argument("--odds-dir", help="保存オッズのフォルダ（既定: odds）")
+    parser.add_argument("--date", help="オッズ取得対象日 YYYYMMDD（未指定時は出馬表の日付または今日）")
+    parser.add_argument("--no-fetch-odds", action="store_true", help="保存オッズのみで予想する（通信なし）")
+    parser.add_argument("--refresh-odds", action="store_true", help="予想前に最新オッズを取得する")
+    parser.add_argument("--skip-unavailable-odds", action="store_true",
+                        help="diverse_rankの事前予測でオッズ未公開・票数なしのレースを見送り、スケジューラー起動へ進む")
+    parser.add_argument("--train-through", type=int, default=2026, help="学習上限年（既定2026、diverse_rankは今回2010〜2026年）")
+    parser.add_argument("--min-year", type=int, default=2010, help="学習開始年（既定2010）")
+    parser.add_argument("--rounds", type=int, default=1200, help="winner_rankの最大学習回数。diverse_rankは検証済みの反復数を使う")
+    parser.add_argument("--workers", type=int, default=4, help="winner_rank特徴量生成の並列数。diverse_rankは入力読込8並列")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
 
     if args.race_code is not None and not re.fullmatch(r"[0-9]{10}", args.race_code):
         parser.error("--race-code は10桁のURLコードを指定してください")
+    if args.workers < 1 or args.rounds < 1:
+        parser.error("--workers と --rounds は正の整数で指定してください")
+    if args.date:
+        from datetime import datetime
+        try:
+            datetime.strptime(args.date, "%Y%m%d")
+        except ValueError:
+            parser.error("--date は YYYYMMDD の日付で指定してください")
+    if args.model == "diverse_rank":
+        from diverse_rank import run_cli
+        run_cli(args)
+        return
+    if args.model == "winner_rank":
+        from winner_rank import run_cli
+        run_cli(args)
+        return
+    if args.input_dir:
+        PRED_DIR = os.path.abspath(args.input_dir)
+    if args.model_dir:
+        MODEL_DIR = os.path.abspath(args.model_dir)
     DROP_CAREER = bool(args.drop_career)
     USE_PACE_FEATURES = bool(args.pace and not args.no_pace)
 

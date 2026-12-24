@@ -33,6 +33,7 @@ import os
 import re
 from itertools import permutations
 from numbers import Integral
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -45,10 +46,10 @@ PROB_THRESHOLD = 0.1     # この確率を下回る馬は関連買い目から�
 DEFAULT_MIN_EV = 1.0     # 期待値の下限（これ以上を提案）
 
 DISCORD_BET_RULES = {
-    "枠連": (0.15, 1.5, 1.6),
-    "馬連": (0.15, 1.2, 3.0),
-    "馬単": (0.1, 1.0, 1.6),
-    "3連複": (0.125, 1.1, 3),
+    "枠連": (0.15, 2, math.inf),
+    "馬連": (0.1, 1.2, 3.0),
+    "馬単": (0.1, 1.0, 1.5),
+    "3連複": (0.1, 1.2, 3),
     "ワイド": (0.3, 1.2, math.inf),
     "複勝": (0.5, 1.2, math.inf),
 }
@@ -89,6 +90,13 @@ def load_predictions(pred_dir):
             continue
         key = (str(df["競馬場"].iloc[0]), int(m.group(2)), int(m.group(3)),
                int(str(df["レース番号"].iloc[0]).replace("R", "")))
+        if "URLコード" in df:
+            code = str(df["URLコード"].iloc[0]).strip()
+            if len(code) == 12 and code.startswith("20"):
+                code = code[2:]
+            if os.path.isfile(os.path.join(pred_dir, ".model_metadata", code+".json")):
+                from winner_rank import prediction_metadata
+                df.attrs["winner_rank"] = prediction_metadata(df, pred_dir)
         races[key] = df
     return races
 
@@ -102,7 +110,9 @@ def load_odds(odds_dir):
             continue
         bet_key = os.path.basename(path).rsplit("_", 1)[-1].replace(".csv", "")
         try:
-            odds[(rk[0], rk[1], bet_key)] = pd.read_csv(path, encoding="utf-8-sig")
+            table = pd.read_csv(path, encoding="utf-8-sig")
+            table.attrs["fetched_at"] = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M:%S")
+            odds[(rk[0], rk[1], bet_key)] = table
         except Exception:
             continue
     return odds
@@ -240,12 +250,18 @@ def meets_discord_rules(bet_type, prob, ev):
 
 
 def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
-                     discord_only=False):
+                     discord_only=False, stage_exponents=None):
     by_num = {h.num: h for h in horses}
     if len(by_num) != len(horses):
         raise ValueError("Horse numbers must be distinct")
     idx_of = {h.num: i for i, h in enumerate(horses)}
     pwin = win_probs_vector(horses)
+    distribution = None
+    if stage_exponents is not None:
+        if not use_harville:
+            raise ValueError("Stage calibration requires the joint ranking model")
+        from race_distribution import RaceDistribution
+        distribution = RaceDistribution(pwin, stage_exponents)
     suggestions = []
 
     def add(bet_type, combo, prob, odds_val, note=""):
@@ -307,7 +323,8 @@ def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
             except (TypeError, ValueError):
                 continue
             if use_harville:
-                prob = harville_wakuren(pwin, frames, w1, w2)
+                prob = (distribution.wakuren(frames, w1, w2) if distribution is not None
+                        else harville_wakuren(pwin, frames, w1, w2))
                 add("枠連", f"枠{w1}-枠{w2}", prob, row.get("枠連オッズ"))
             else:
                 if w1 in waku_p2 and w2 in waku_p2:
@@ -334,8 +351,12 @@ def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
                 continue
             if use_harville:
                 ia, ib = idx_of[a], idx_of[b]
-                prob = (harville_quinella(pwin, ia, ib) if bet_key == "umaren"
-                        else harville_wide(pwin, ia, ib))
+                if distribution is not None:
+                    prob = (distribution.quinella(ia, ib) if bet_key == "umaren"
+                            else distribution.wide(ia, ib))
+                else:
+                    prob = (harville_quinella(pwin, ia, ib) if bet_key == "umaren"
+                            else harville_wide(pwin, ia, ib))
             else:
                 prob = getattr(ha, prob_attr) * getattr(hb, prob_attr)
             if bet_key == "wide":
@@ -359,7 +380,8 @@ def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
             if not (ha.ok_win and hb.ok_place2):
                 continue
             if use_harville:
-                prob = harville_exacta(pwin, idx_of[a], idx_of[b])
+                prob = (distribution.exacta(idx_of[a], idx_of[b]) if distribution is not None
+                        else harville_exacta(pwin, idx_of[a], idx_of[b]))
             else:
                 prob = ha.p1 * hb.p2
             add("馬単", f"{a}→{b}", prob, row.get("馬単オッズ"))
@@ -378,7 +400,8 @@ def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
             if not all(h.ok_place3 for h in hs):
                 continue
             if use_harville:
-                prob = harville_trio(pwin, idx_of[a], idx_of[b], idx_of[c])
+                prob = (distribution.trio(idx_of[a], idx_of[b], idx_of[c]) if distribution is not None
+                        else harville_trio(pwin, idx_of[a], idx_of[b], idx_of[c]))
             else:
                 prob = hs[0].p3 * hs[1].p3 * hs[2].p3
             add("3連複", f"{a}-{b}-{c}", prob, row.get("3連複オッズ"))
@@ -397,7 +420,8 @@ def suggest_for_race(horses, odds_for_race, min_ev, use_harville=True,
             if not (ha.ok_win and hb.ok_place2 and hc.ok_place3):
                 continue
             if use_harville:
-                prob = harville_trifecta(pwin, idx_of[a], idx_of[b], idx_of[c])
+                prob = (distribution.trifecta(idx_of[a], idx_of[b], idx_of[c]) if distribution is not None
+                        else harville_trifecta(pwin, idx_of[a], idx_of[b], idx_of[c]))
             else:
                 prob = ha.p1 * hb.p2 * hc.p3
             add("3連単", f"{a}→{b}→{c}", prob, row.get("3連単オッズ"))
@@ -455,6 +479,7 @@ def main():
             odds_race_info[race_key] = (m.group(2), int(m.group(3)), int(m.group(4)))
 
     all_rows = []
+    diverse_preview_states = {}
     for race_key, (place, kai, day) in sorted(odds_race_info.items()):
         if place_filter and place != place_filter:
             continue
@@ -466,11 +491,27 @@ def main():
             df_pred = predictions.get(pred_key)
             if df_pred is None:
                 continue
+            if "開催日" in df_pred and str(df_pred["開催日"].iloc[0])[:4] != race_key[:4]:
+                continue
             odds_for_race = {bet: df for (rk, rn, bet), df in odds.items()
                              if rk == race_key and rn == race_num}
-            horses = [Horse(row) for _, row in df_pred.iterrows()]
-            suggestions = suggest_for_race(horses, odds_for_race, args.min_ev,
-                                           use_harville=not args.indep)
+            stage_exponents = None
+            if df_pred.attrs.get("winner_rank") is not None:
+                from winner_rank import refresh_for_suggestions
+                df_pred, stage_exponents = refresh_for_suggestions(df_pred, odds_for_race, pred_dir, base_dir)
+            if (df_pred.attrs.get('winner_rank') or {}).get('method') == 'diverse_rank':
+                if args.indep:
+                    raise ValueError('5式別配分では学習済みの同時確率分布を使用します')
+                if df_pred.attrs['winner_rank']['race_date'] != race_key[:8]:
+                    raise ValueError('5式別予測とオッズの開催日が一致しません')
+                from diverse_rank import preview_for_prediction
+                suggestions = preview_for_prediction(df_pred, odds_for_race, base_dir, diverse_preview_states)
+                suggestions = [b for b in suggestions if b['期待値'] >= args.min_ev]
+            else:
+                horses = [Horse(row) for _, row in df_pred.iterrows()]
+                suggestions = suggest_for_race(horses, odds_for_race, args.min_ev,
+                                               use_harville=not args.indep,
+                                               stage_exponents=stage_exponents if not args.indep else None)
             if not suggestions:
                 continue
 

@@ -235,7 +235,7 @@ def main():
     print("EXPLORATORY ONLY: not adoption evidence; base-model holdout/OOF provenance is unverified.")
     print("Conservative exclusions: incomplete/nonunique top3, any unknown finish, duplicate horses, "
           "mismatched fields, invalid probabilities or ambiguous race keys.")
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pred_dir = os.path.join(base, "predictions")
     results = load_kekka(os.path.join(base, "CSV_kekka"))
     rows = load_prediction_rows(pred_dir, results)

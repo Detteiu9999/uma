@@ -31,6 +31,7 @@ import csv
 import glob
 import os
 import re
+import unicodedata
 import time
 from datetime import datetime
 
@@ -336,6 +337,23 @@ def _text(cell):
     return cell.get_text(strip=True)
 
 
+def parse_body_weight(text):
+    """JRA の馬体重表記を (馬体重, 体重増減) の文字列に変換する。学習用 CSV_past と同じ表記（'480', '+2'）にそろえる。
+
+    例: '480(+2)' -> ('480', '+2')、'452kg(0)' -> ('452', '0')、'476/B(-2)' -> ('476', '-2')、'448(初出走)' -> ('448', '')、
+        '' / '計不' / 未発表 -> ('', '')。
+    """
+    s = unicodedata.normalize("NFKC", str(text or "")).replace(" ", "").replace("kg", "")
+    m = re.match(r"^(\d{3})(?![\d.])", s)
+    if not m or not 250 <= int(m.group(1)) <= 700:
+        return "", ""
+    paren = re.search(r"\(([^()]*)\)", s[m.end():])
+    change = (paren.group(1) if paren else "").replace("±", "").replace("−", "-")
+    if not re.fullmatch(r"[+-]?\d{1,3}", change):
+        return m.group(1), ""
+    return m.group(1), change if change.startswith(("+", "-")) or change == "0" else "+"+change
+
+
 def parse_tanpuku(soup):
     """単勝・複勝ページ → {馬番: {...}}（枠番は rowspan 結合を考慮して前行から引き継ぐ）"""
     table = soup.find("table", class_="tanpuku")
@@ -354,6 +372,7 @@ def parse_tanpuku(soup):
         tan_td = tr.find("td", class_="odds_tan")
         fuku_td = tr.find("td", class_="odds_fuku")
         horse_td = tr.find("td", class_="horse")
+        weight_td = tr.find("td", class_="h_weight")
         waku_img = tr.find("td", class_="waku")
         if waku_img:
             img = waku_img.find("img")
@@ -376,6 +395,9 @@ def parse_tanpuku(soup):
             "複勝オッズ下限": fuku_min,
             "複勝オッズ上限": fuku_max,
         }
+        if weight_td is not None:
+            # 当日の馬体重（発走の約65〜70分前に発表。未発表なら空欄）
+            result[umaban]["馬体重"], result[umaban]["体重増減"] = parse_body_weight(_text(weight_td))
     return result
 
 
@@ -673,7 +695,8 @@ def fetch_live_race_odds(race_id, date_str, base_dir=None) -> dict:
     place, kai, day, race_num = (int(race_id[i:i + 2]) for i in (4, 6, 8, 10))
     target = {"year": year, "place": place, "kai": kai, "day": day, "date": date_str}
     bet_codes = {code: key for code, key in PAST_BET_TYPES
-                 if key in ("tanpuku", "umaren", "wide", "umatan", "fuku3")}
+                 if key in ("tanpuku", "wakuren", "umaren", "wide", "umatan", "fuku3")}
+    required_bets = set(bet_codes.values())-{"wakuren"}  # 小頭数では枠連が非発売
     base_dir = os.path.dirname(os.path.abspath(__file__)) if base_dir is None else os.fspath(base_dir)
     client = JraOddsClient()
     try:
@@ -705,17 +728,18 @@ def fetch_live_race_odds(race_id, date_str, base_dir=None) -> dict:
             raise RuntimeError(f"単勝複勝のリンクが見つかりません: {race_id}")
         tanpuku_soup = client.fetch(bet_cnames["tanpuku"])
         collect_bet_cnames(tanpuku_soup)
-        missing = set(bet_codes.values()) - bet_cnames.keys()
+        missing = required_bets - bet_cnames.keys()
         if missing:
             raise RuntimeError(f"オッズリンクが不足しています: {race_id}: {', '.join(sorted(missing))}")
 
         tanpuku = parse_tanpuku(tanpuku_soup)
         pairs = {}
-        for name, key in (("馬連", "umaren"), ("ワイド", "wide"), ("馬単", "umatan")):
-            pairs[name] = parse_pair_tables(client.fetch(bet_cnames[key]), key)
+        for name, key in (("枠連", "wakuren"), ("馬連", "umaren"), ("ワイド", "wide"), ("馬単", "umatan")):
+            if key in bet_cnames:
+                pairs[name] = parse_pair_tables(client.fetch(bet_cnames[key]), "waku" if key == "wakuren" else key)
         fuku3 = parse_fuku3(client.fetch(bet_cnames["fuku3"]))
         dfs = build_odds_dataframes(race_num, tanpuku, pairs, fuku3, [])
-        missing = [key for key in bet_codes.values() if key not in dfs or dfs[key].empty]
+        missing = [key for key in required_bets if key not in dfs or dfs[key].empty]
         if missing:
             raise RuntimeError(f"オッズが空または不足しています: {race_id}: {', '.join(missing)}")
 
@@ -733,6 +757,8 @@ def fetch_live_race_odds(race_id, date_str, base_dir=None) -> dict:
             path = os.path.join(base_dir, "CSV_predict", f"horse_racing_data_{predict_id}.csv")
             if os.path.isfile(path):
                 update_predict_csv(path, tanpuku, fetched_at)
+        for frame in dfs.values():
+            frame.attrs["fetched_at"] = fetched_at
         return dfs
     finally:
         client.session.close()

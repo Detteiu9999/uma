@@ -36,7 +36,7 @@ class ScheduleTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.race = scheduler.Race("202606040601", "テストレース", datetime(2026, 9, 20, 10, tzinfo=scheduler.JST))
-        self.now = lambda: self.race.start - timedelta(minutes=scheduler.NOTIFY_BEFORE_MINUTES)
+        self.now = lambda: self.race.start - timedelta(seconds=scheduler.NOTIFY_BEFORE_SECONDS)
         self.state_path = self.base / "suggestions" / "discord_state" / f"{self.race.race_id}.json"
         self.webhook = "https://discord.com/api/webhooks/123/secret"
 
@@ -58,7 +58,7 @@ class ScheduleTests(unittest.TestCase):
                 if math.isfinite(high):
                     self.assertTrue(meets_discord_rules(name, prob, high))
                     self.assertFalse(meets_discord_rules(name, prob, high + 0.00001))
-        for name in ["単勝", "3連単", "枠連"]:
+        for name in ["単勝", "3連単"]:
             self.assertFalse(meets_discord_rules(name, 1, 2))
         self.assertFalse(meets_discord_rules("複勝", float("nan"), 2))
 
@@ -83,8 +83,8 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(scheduler.is_obstacle_race("<html></html>"))
 
     def test_due_boundaries(self):
-        self.assertFalse(scheduler.due(self.race, self.now() - timedelta(seconds=1)))
-        self.assertTrue(scheduler.due(self.race, self.now()))
+        self.assertFalse(scheduler.due(self.race, self.race.start - timedelta(seconds=76)))
+        self.assertTrue(scheduler.due(self.race, self.race.start - timedelta(seconds=75)))
         self.assertTrue(scheduler.due(self.race, self.race.start - timedelta(seconds=1)))
         self.assertFalse(scheduler.due(self.race, self.race.start))
 
@@ -132,11 +132,35 @@ class ScheduleTests(unittest.TestCase):
             send.assert_not_called()
             fetch.assert_not_called()
 
+    def test_obstacle_race_skips_notification_and_purchase(self):
+        race = scheduler.Race(self.race.race_id, "障害レース", self.race.start, is_obstacle=True)
+        for auto_bet in (False, True):
+            for resume in (False, True):
+                with self.subTest(auto_bet=auto_bet, resume=resume):
+                    if self.state_path.exists():
+                        self.state_path.unlink()
+                    if resume:
+                        scheduler.save_state(self.state_path, {
+                            "messages": ["first", "second"], "sent": 1, "done": False,
+                            "bets": [{"式別": "馬連", "買い目": "1-2"}],
+                        })
+                    with patch.object(scheduler, "load_race_horses") as load, \
+                            patch.object(scheduler, "fetch_live_race_odds") as fetch, \
+                            patch.object(scheduler, "buy_race_bets") as buy, \
+                            patch.object(scheduler, "send_discord") as send:
+                        scheduler.process_race(race, self.webhook, self.base, self.now,
+                                               auto_bet=auto_bet)
+                        load.assert_not_called()
+                        fetch.assert_not_called()
+                        buy.assert_not_called()
+                        send.assert_not_called()
+
     def test_split_messages(self):
         bets = [{"式別": "馬連", "買い目": f"1-{i}", "的中確率(推定)": 0.2, "オッズ": 10, "期待値": 2} for i in range(100)]
         messages = scheduler.build_messages(self.race, bets)
         self.assertGreater(len(messages), 1)
-        self.assertTrue(all(len(message) <= 1900 and message.startswith(self.race.label) for message in messages))
+        self.assertTrue(all(len(message) <= 1900 and message.startswith(
+            ("_ _\n"+self.race.label, "\n"+self.race.label)) for message in messages))
         self.assertEqual(sum(message.count("| 確率") for message in messages), 100)
 
     def test_webhook_error_redacted(self):
@@ -287,12 +311,37 @@ class ResultSummaryTests(unittest.TestCase):
             fetch.assert_not_called()
             send.assert_not_called()
 
+    def test_summarize_day_excludes_saved_obstacle_bets(self):
+        obstacle = scheduler.Race(self.race2.race_id, "障害レース", self.race2.start,
+                                  is_obstacle=True)
+        self.save_bets(self.race1, [{"式別": "馬連", "買い目": "1-2"}])
+        self.save_bets(obstacle, [{"式別": "馬連", "買い目": "1-2"}])
+        with patch.object(scheduler, "fetch_race_result", return_value={"馬連": [((1, 2), 250)]}) as fetch, \
+                patch.object(scheduler, "send_discord") as send:
+            scheduler.summarize_day([self.race1, obstacle], self.webhook, self.base, sleep=lambda _: None)
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0], self.race1.race_id)
+            message = send.call_args.args[1]
+            self.assertIn("購入: 1点 100円 / 的中: 1点", message)
+            self.assertNotIn(obstacle.short_label, message)
+
+    def test_summarize_day_only_obstacle_races(self):
+        obstacle = scheduler.Race(self.race1.race_id, "障害レース", self.race1.start,
+                                  is_obstacle=True)
+        self.save_bets(obstacle, [{"式別": "馬連", "買い目": "1-2"}])
+        with patch.object(scheduler, "fetch_race_result") as fetch, \
+                patch.object(scheduler, "send_discord") as send:
+            scheduler.summarize_day([obstacle], self.webhook, self.base, sleep=lambda _: None)
+            fetch.assert_not_called()
+            send.assert_not_called()
+        self.assertFalse(self.summary_path.exists())
+
     def test_process_race_stores_bets(self):
         ScheduleTests.predictions(self)
         odds = {"tanpuku": pd.DataFrame([{"馬番": 1, "単勝オッズ": 50, "複勝オッズ下限": 2}])}
         with patch.object(scheduler, "fetch_live_race_odds", return_value=odds), patch.object(scheduler, "send_discord"):
             scheduler.process_race(self.race1, self.webhook, self.base,
-                                   lambda: self.race1.start - timedelta(minutes=scheduler.NOTIFY_BEFORE_MINUTES))
+                                   lambda: self.race1.start - timedelta(seconds=scheduler.NOTIFY_BEFORE_SECONDS))
         state = json.loads((self.base / "suggestions" / "discord_state" / f"{self.race1.race_id}.json")
                            .read_text(encoding="utf-8"))
         self.assertEqual(state["bets"], [{"式別": "複勝", "買い目": "1 馬1", "的中確率(推定)": 0.7,
@@ -358,12 +407,27 @@ class AutoBetTests(unittest.TestCase):
 
     def test_auto_bet_success(self):
         state = {"bets": [{"式別": "馬連", "買い目": "1-2"}], "messages": []}
-        with patch.object(scheduler, "buy_race_bets", return_value=1) as buy:
+        receipt = ipat_auto_bet.IpatPurchaseResult(1, 12500)
+        with patch.object(scheduler, "buy_race_bets", return_value=receipt) as buy:
             result = scheduler.auto_bet_race(self.race, state, self.state_path)
-        self.assertEqual(result, f"IPATで 1点 {scheduler.AUTO_BET_YEN}円を自動購入しました")
+        self.assertEqual(result, f"IPATで 1点 {scheduler.AUTO_BET_YEN}円を自動購入しました"
+                                "\n即PAT残高（購入後・購入限度額）: 12,500円")
         buy.assert_called_once_with(self.race.race_id, state["bets"],
                                     yen=scheduler.AUTO_BET_YEN, session=None)
         self.assertTrue(state["auto_bet_done"])
+        saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["ipat_balance_yen"], 12500)
+        self.assertEqual(saved["auto_bet_result"], result)
+
+    def test_auto_bet_balance_unavailable_still_confirms_purchase(self):
+        state = {"bets": [{"式別": "馬連", "買い目": "1-2"}], "messages": []}
+        with patch.object(scheduler, "buy_race_bets", return_value=ipat_auto_bet.IpatPurchaseResult(1)) as buy:
+            result = scheduler.auto_bet_race(self.race, state, self.state_path)
+            self.assertIn("即PAT残高（購入後・購入限度額）: 取得できませんでした", result)
+            self.assertEqual(state["auto_bet_status"], "confirmed")
+            self.assertIsNone(state["ipat_balance_yen"])
+            self.assertIsNone(scheduler.auto_bet_race(self.race, state, self.state_path))
+            buy.assert_called_once()
 
     def test_auto_bet_failure_retries(self):
         state = {"bets": [{"式別": "馬連", "買い目": "1-2"}], "messages": []}
@@ -376,17 +440,18 @@ class AutoBetTests(unittest.TestCase):
     def test_process_race_auto_bet(self):
         ScheduleTests.predictions(self)
         odds = {"tanpuku": pd.DataFrame([{"馬番": 1, "単勝オッズ": 50, "複勝オッズ下限": 2}])}
-        now = lambda: self.race.start - timedelta(minutes=scheduler.NOTIFY_BEFORE_MINUTES)
+        now = lambda: self.race.start - timedelta(seconds=scheduler.NOTIFY_BEFORE_SECONDS)
         ipat_session = object()  # 共有セッションがそのまま buy_race_bets に渡ることを確認
         with patch.object(scheduler, "fetch_live_race_odds", return_value=odds), \
                 patch.object(scheduler, "send_discord") as send, \
-                patch.object(scheduler, "buy_race_bets", return_value=1) as buy:
+                patch.object(scheduler, "buy_race_bets", return_value=ipat_auto_bet.IpatPurchaseResult(1, 0)) as buy:
             scheduler.process_race(self.race, "https://discord.com/api/webhooks/123/secret",
                                    self.base, now, auto_bet=True, ipat_session=ipat_session)
             buy.assert_called_once()
             self.assertIs(buy.call_args.kwargs["session"], ipat_session)
             messages = [call.args[1] for call in send.call_args_list]
             self.assertTrue(any("自動購入" in m for m in messages))
+            self.assertTrue(any("即PAT残高（購入後・購入限度額）: 0円" in m for m in messages))
             # 2回目は購入しない
             scheduler.process_race(self.race, "https://discord.com/api/webhooks/123/secret",
                                    self.base, now, auto_bet=True, ipat_session=ipat_session)
@@ -478,6 +543,31 @@ class AutoBetTests(unittest.TestCase):
         session._post_text = Mock(return_value=response_html)
         return session, meeting
 
+    def test_purchase_result_balance_comes_from_confirmation_response(self):
+        nb = ipat_auto_bet.build_nb("6", "1", 7, "馬連", (1, 2), 500)
+        confirmation = (f'<SCRIPT>Nb[0] = "{nb}";</SCRIPT>'
+                        '<FORM NAME="FORM0"><INPUT NAME="g" VALUE="741">'
+                        '<INPUT NAME="zj" VALUE="002550000013000"></FORM>')
+        for field, expected in [
+            ('<INPUT TYPE=HIDDEN NAME=zj VALUE="002540000012500">', 12500),
+            ("<input value='002540000000000' name='zj' type='hidden'>", 0),
+            ('<INPUT NAME="zj" VALUE="invalid">', None),
+            ('<INPUT NAME="zj" VALUE="12500">', None),
+            ("", None),
+        ]:
+            with self.subTest(field=field):
+                session, _ = self._place_bets_session(confirmation)
+                self.addCleanup(session.close)
+                # 実際のbuy_race_betsを通し、購入前残高を使わず完了応答を返すことを確認。
+                session.logged_in_at = ipat_auto_bet.time.monotonic()
+                session._post_text.side_effect = [confirmation, f'<SCRIPT>Nb[0] = "{nb}";</SCRIPT>{field}']
+                receipt = ipat_auto_bet.buy_race_bets("202606040907", [
+                    {"式別": "馬連", "買い目": "1-2"}], session=session)
+                self.assertEqual(receipt, 1)
+                self.assertEqual(receipt * 500, 500)
+                self.assertEqual(receipt.balance_yen, expected)
+                self.assertEqual(session._post_text.call_count, 2)
+
     def test_place_bets_session_expired_on_pw741(self):
         # pw_741 がトップページ(g=730)を返した → セッション切れ（再ログイン可能）
         html = '<FORM NAME="FORM0"><INPUT TYPE=HIDDEN NAME=uh VALUE="x">' \
@@ -553,6 +643,26 @@ class SchedulePostTests(unittest.TestCase):
     def test_post_schedule_no_races(self):
         with patch.object(scheduler, "send_discord") as send:
             scheduler.post_schedule([], self.webhook, self.base)
+            send.assert_not_called()
+        self.assertFalse(self.state_path.exists())
+
+    def test_post_schedule_excludes_obstacle_races(self):
+        races = self.races()
+        obstacle = scheduler.Race("202606040604", "障害レース", races[0].start,
+                                  is_obstacle=True)
+        with patch.object(scheduler, "send_discord") as send:
+            scheduler.post_schedule([*races, obstacle], self.webhook, self.base)
+            send.assert_called_once()
+            message = send.call_args.args[1]
+            self.assertNotIn(obstacle.name, message)
+            for race in races:
+                self.assertIn(race.name, message)
+
+    def test_post_schedule_only_obstacle_races(self):
+        obstacle = scheduler.Race("202606040604", "障害レース", self.races()[0].start,
+                                  is_obstacle=True)
+        with patch.object(scheduler, "send_discord") as send:
+            scheduler.post_schedule([obstacle], self.webhook, self.base)
             send.assert_not_called()
         self.assertFalse(self.state_path.exists())
 

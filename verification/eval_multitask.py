@@ -9,7 +9,7 @@ import pandas as pd
 import xgboost as xgb
 
 import predict_model as pm
-from evaluate_probs import logloss, valid_finish
+from verification.evaluate_probs import logloss, valid_finish
 
 
 def race_z(scores, groups):

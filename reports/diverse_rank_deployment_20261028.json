@@ -1,0 +1,283 @@
+{
+  "backup_directory": "E:\\uma\\models\\diverse_deployment_backup_20261027_165831",
+  "original_source_sha256": {
+    "predict_model.py": "925127e00cc706fe5d2d807787e4789fbc2e9a5c0b6e8c93db1e7fa9291e7573",
+    "schedule_bets.py": "43d3021455fe1a8fd15910844652dfaedda0e076193f0b4d1a388350133266b6",
+    "suggest_bets.py": "b53218dd64ac41c86a521acc2cda4a47521de6838e9a770013998466fbd1c271",
+    "ipat_auto_bet.py": "f9b580ffa627e8133b6e4b5c0bba3cc90f869b96027579b275c58e7e9e06bf5f",
+    "race_distribution.py": "6f5a209e5952f5ffe1a02608870d8947ed409f50b68ed318bfdbb2644310a912",
+    "run_daily_predictions.bat": "a3c2681e8ed03ed0ec7bf5e1eaaad7991f51b72f7b52557a75ede6a3bd2b6c97",
+    "手順書.md": "9c98357e3fc80be3b0489091ec011547589565c0db00f16fc82ad9c345b2a859",
+    "winner_rank本番運用.md": "b76c99c12c045bc803ba8c83a7f726013a02876b57b1366be496f640b85862f7",
+    "test_winner_rank.py": "a8cc0f2ec3419ae5d4dd8d0feab4fe0999003ee12f1171e09a1fea7f51982f64",
+    "winner_rank.py": "b8c558a27524af9a7092190fc7fedb014f9b165916cb2f584ea229a12d86ea3a"
+  },
+  "research_source": "E:\\uma_sandbox",
+  "requested_stake_yen": 500,
+  "method": "profit_priority_diverse_rank",
+  "winner_rank_backup_note": "Original logical source reconstructed by removing the sole known diverse_rank dispatch hunk before any other winner_rank edits",
+  "completed_at_jst": "2026-10-28T13:19:11.163553+09:00",
+  "final_source_sha256": {
+    "diverse_rank.py": "ea17f80c3bc32a2f0b946d3b4a8ad7c81c99855414abaf1c71b13d0f620f1db8",
+    "diverse_features.py": "1db6d3e26755096e4cb94dd591751c823d97f8cb1cc98815ebdd3bdcca8565f7",
+    "diverse_math.py": "ceb0b5fcfcc0fbabaefb11fe98aed494bbdca553c39aebbd6cb46bdbf0b68f19",
+    "diverse_books.py": "2b301ebe865856a33ff0e7fca389bf964299a741e022f3b1fcd188aa99aab383",
+    "diverse_pacing.py": "1cc5c8989c930a9835d9cdd8104b079dd9cad5b206a5e259de647f16d8a9417b",
+    "train_diverse_rank.py": "3b8694c75a43e5d43c4f1e22aba58df622459ca413b3e53bf2ad9edfddb31535",
+    "update_training_data.py": "45cf99f6733bd96a401f57cb5a7ff7b553f86935fd100d380ea8b16f0aa6db51",
+    "validate_diverse_rank.py": "ab2a1418c821f15e800b743e12dff84c7f9aaf99438fd7c21723e09ff4b111ec",
+    "finalize_diverse_deployment.py": "5b5761e6713304e1d454c12ec66a8852c6db43fdee12423a433a62dbfe6941e8",
+    "audit_diverse_training_exclusions.py": "b6d61af8ba22bd9fbe9ba07aace7356783201c646fdb3893c4d5418c62b6e09f",
+    "winner_rank_core.py": "6371431fdaa2f30ef33e9b128355aa6ad3fb892ac8760bfccdd228cf9a183b59",
+    "uma.py": "b4c9e03dca8079271169d011a9c48aa50cac4e9720d260cee28174bd4ec30114",
+    "uma_past.py": "c3fddd08b61041a9328c2cd95ada776c9481503e55f4b4276dbbcaddc280457d",
+    "predict_model.py": "f0fc383691dba06a24dfbdbde733def08326a320fb8bec425a1b912dcecf50dd",
+    "winner_rank.py": "38ba5ab560f29b77b223234ea373967efe8c2726b1e1a19bba4b428eb5820a1f",
+    "schedule_bets.py": "e51b151362c068dca1b7e69a7f05b7c06fc665a884fdb6bbfb3b84667da1751b",
+    "suggest_bets.py": "662f1c9ed1134e2573891aa3d489c34b126a639d592b5046768c012c457363c2",
+    "ipat_auto_bet.py": "70a2331dd2b7daf9f8ed5b5c460f23a226f20b736f37872264eb0b7d6101b55d",
+    "race_distribution.py": "44ac582dfaf5726785d764c353591545026624bea3b38661293865d8667e967e",
+    "run_daily_predictions.bat": "a3c2681e8ed03ed0ec7bf5e1eaaad7991f51b72f7b52557a75ede6a3bd2b6c97",
+    "run_auto_bet.bat": "002a34a0882d28930e0806e550539710a7c7ce38ea71adcdc09f51419a95b3da",
+    "run_daily_auto_bet.bat": "ab2e90193836921a152a5f7527ce2ccd39c7ea4ea782617330205caa07b7337c",
+    "update_and_train_diverse.bat": "e78c894080ff2078c0facd8c2b59c005f32c497e43c5315f8cdbffa19c3bdad1",
+    "test_diverse_rank.py": "ead3a8a85a55ec8f115afbb5c8fa38eb6a58b2a66689c5cc45c5fe09ba0d5f37",
+    "test_winner_rank.py": "ebe0154c4b77bbef30b04a72b2e5c28ecf4a1c6d671f6434aadc2c97f870bb48",
+    "diverse_rank本番運用.md": "e58ce0db7e214c3ad3380f4715cdbf5de68e07a3a890df90d1370a44e7963593",
+    "収支重視本番運用.md": "d19b5760658b0da12ae70a3f46c8e2dbe997e4b09c8ab5609a3f91bce700aa29",
+    "手順書.md": "6fec496bc3a64c9d78014b375a18357de7b5821c71ba097b90de7f5c5d1aee9c",
+    "production_policy.py": "6dedefb24ba5bc4e1f0b7d1b962546a66fc0ff5223f6b5c6251ca45cf8069098",
+    "switch_profit_policy.py": "a71abf00bf019edcc25274865ccea9623db8278de8f8cac419eaebd3e26f3d89",
+    "test_profit_priority_policy.py": "c9b4a56163bea344ffc1a3df066dff3781d1f007c4ef1688a0e32b4dc5053304",
+    "validate_profit_policy.py": "e9ecc0c934fb8a046fd3db6c13606362a2f85eef5bda3ce7e62d8d9349d6fe10"
+  },
+  "model_directory": "E:\\uma\\models\\diverse_rank\\versions\\20261025_profit_20261028_125216_4566ea",
+  "model_sha256": "54c47baf8c7b6a3eb1a236a2d21e550a1d082cf4f59111ba63b79cb0b2589e4d",
+  "training_cutoff_date": "20261025",
+  "input_2026_files": 2880,
+  "valid_2026_races": 2774,
+  "valid_2026_rows": 38219,
+  "total_training_rows": 673682,
+  "test_command": "python -X utf8 -W ignore -m unittest discover -q",
+  "tests_passed": 142,
+  "portable_parity_cases": 3,
+  "final_smoke_cases": 3,
+  "configured_stake_yen": 500,
+  "max_tickets_per_race": 2,
+  "default_model": "diverse_rank",
+  "authenticated_ipat_login_tested": false,
+  "actual_purchases_during_deployment": 0,
+  "initial_2026_files": 2688,
+  "new_2026_result_files": 192,
+  "existing_csv_status_repairs": 259,
+  "additional_flat_races_enabled_by_status_repair": 219,
+  "data_repair_progress": "E:\\uma\\models\\diverse_rank\\data_update\\progress.json",
+  "package_versions": {
+    "python": "3.12.6",
+    "numpy": "2.1.2",
+    "pandas": "2.2.3",
+    "lightgbm": "4.7.0",
+    "xgboost": "3.4.1"
+  },
+  "original_deployment_method": "five_pool_diverse_rank",
+  "max_stake_per_race_yen": 1000,
+  "purchase_policy": "profit_priority_anchor_add",
+  "fixed_five_pool_allocation": false,
+  "latest_purchase_policy_change": "E:\\uma\\models\\diverse_rank\\profit_policy_change.json",
+  "latest_policy_backup_directory": "E:\\uma\\models\\profit_policy_backup_20261028_124054",
+  "validation": {
+    "model_sha256": "54c47baf8c7b6a3eb1a236a2d21e550a1d082cf4f59111ba63b79cb0b2589e4d",
+    "training_cutoff_date": "20261025",
+    "input_2026_files": 2880,
+    "valid_2026_races": 2774,
+    "stake_yen": 500,
+    "max_tickets_per_race": 2,
+    "max_stake_per_race_yen": 1000,
+    "purchase_policy": "profit_priority_anchor_add",
+    "fixed_five_pool_allocation": false,
+    "final_model_smoke": [
+      {
+        "fixture_source": "2601010105",
+        "synthetic_code": "2601060101",
+        "probability_sums_and_csv_match": true,
+        "training_race_rejected": true,
+        "available_candidate_types": [
+          "3連複"
+        ]
+      },
+      {
+        "fixture_source": "2606040103",
+        "synthetic_code": "2606060201",
+        "probability_sums_and_csv_match": true,
+        "training_race_rejected": true,
+        "available_candidate_types": [
+          "枠連",
+          "馬連",
+          "3連複"
+        ]
+      },
+      {
+        "fixture_source": "2610020611",
+        "synthetic_code": "2610060301",
+        "probability_sums_and_csv_match": true,
+        "training_race_rejected": true,
+        "available_candidate_types": [
+          "枠連",
+          "馬連",
+          "3連複"
+        ]
+      }
+    ],
+    "synthetic_smoke_is_not_performance_evaluation": true,
+    "ipat_config_values_present": true,
+    "discord_webhook_syntax_valid": true,
+    "authenticated_ipat_login_tested": false,
+    "network_requests": 0,
+    "purchases": 0
+  },
+  "training": {
+    "training_cutoff_date": "20261025",
+    "rows_by_year": {
+      "2010": 43086,
+      "2011": 39882,
+      "2012": 40344,
+      "2013": 40478,
+      "2014": 40659,
+      "2015": 40362,
+      "2016": 41024,
+      "2017": 40127,
+      "2018": 39114,
+      "2019": 38235,
+      "2020": 39486,
+      "2021": 38829,
+      "2022": 38029,
+      "2023": 38840,
+      "2024": 38677,
+      "2025": 38291,
+      "2026": 38219
+    },
+    "races_by_year": {
+      "2010": 2970,
+      "2011": 2819,
+      "2012": 2792,
+      "2013": 2801,
+      "2014": 2794,
+      "2015": 2790,
+      "2016": 2834,
+      "2017": 2815,
+      "2018": 2785,
+      "2019": 2789,
+      "2020": 2828,
+      "2021": 2792,
+      "2022": 2772,
+      "2023": 2801,
+      "2024": 2823,
+      "2025": 2759,
+      "2026": 2774
+    },
+    "exclusions_by_year": {
+      "2010": {
+        "incomplete_or_ambiguous": 326,
+        "obstacle": 134
+      },
+      "2011": {
+        "incomplete_or_ambiguous": 242,
+        "obstacle": 117
+      },
+      "2012": {
+        "incomplete_or_ambiguous": 299,
+        "obstacle": 123
+      },
+      "2013": {
+        "incomplete_or_ambiguous": 272,
+        "obstacle": 117
+      },
+      "2014": {
+        "incomplete_or_ambiguous": 278,
+        "obstacle": 116
+      },
+      "2015": {
+        "incomplete_or_ambiguous": 259,
+        "obstacle": 118
+      },
+      "2016": {
+        "incomplete_or_ambiguous": 261,
+        "obstacle": 120
+      },
+      "2017": {
+        "incomplete_or_ambiguous": 257,
+        "obstacle": 117
+      },
+      "2018": {
+        "incomplete_or_ambiguous": 287,
+        "obstacle": 119
+      },
+      "2019": {
+        "incomplete_or_ambiguous": 283,
+        "obstacle": 119
+      },
+      "2020": {
+        "incomplete_or_ambiguous": 269,
+        "obstacle": 119
+      },
+      "2021": {
+        "incomplete_or_ambiguous": 256,
+        "obstacle": 120
+      },
+      "2022": {
+        "incomplete_or_ambiguous": 251,
+        "obstacle": 121
+      },
+      "2023": {
+        "incomplete_or_ambiguous": 269,
+        "obstacle": 122
+      },
+      "2024": {
+        "incomplete_or_ambiguous": 316,
+        "obstacle": 124
+      },
+      "2025": {
+        "incomplete_or_ambiguous": 274,
+        "obstacle": 108
+      },
+      "2026": {
+        "obstacle": 99,
+        "incomplete_or_ambiguous": 7
+      }
+    },
+    "input_2026_files": 2880,
+    "speed_target_coverage": 1.0,
+    "bundle_sha256": "54c47baf8c7b6a3eb1a236a2d21e550a1d082cf4f59111ba63b79cb0b2589e4d",
+    "market_2026": {
+      "features_key": "6352a76ee2e83bc5bb8250e63c1662aa1501e88204f4d6d756b583bf9ab17492",
+      "races": 2774,
+      "complete_context_rows": 38153,
+      "missing_context_rows": 66,
+      "all_valid_labels_retained": true,
+      "fetch_errors": [
+        {
+          "code": "2603020803",
+          "error": "ValueError: Invalid 馬単 price"
+        },
+        {
+          "code": "2606010807",
+          "error": "ValueError: Invalid 馬単 price"
+        },
+        {
+          "code": "2606020703",
+          "error": "ValueError: Invalid 馬単 price"
+        },
+        {
+          "code": "2609020704",
+          "error": "ValueError: Invalid 3連複 price"
+        }
+      ]
+    },
+    "version": "versions/20261025_profit_20261028_125216_4566ea",
+    "final_tree_rows_include_all_valid_2026": true,
+    "seed_history_source": "E:\\uma\\models\\diverse_rank\\research_inputs\\seed_history.json",
+    "model_training_version": "versions/20261025_e2c80eb3b9de",
+    "purchase_policy": "profit_priority_anchor_add",
+    "weights_retrained_for_policy_change": false
+  }
+}

@@ -11,14 +11,14 @@ import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 
-from evaluate_probs import RACE_COLUMNS, brier, logloss, valid_race
+from verification.evaluate_probs import RACE_COLUMNS, brier, logloss, valid_race
 from predict_model import pl_topk_probs
 
 
 def validated_frame(df):
     required = RACE_COLUMNS + ["馬番", "着順", "p1", "p2", "p3"]
     if not set(required) <= set(df.columns):
-        raise ValueError("Year-inclusive export required: run evaluate_probs.py --save-heldout")
+        raise ValueError("Year-inclusive export required: run python -m verification.evaluate_probs --save-heldout")
     df = df[required].apply(pd.to_numeric, errors="coerce")
     keys = df[RACE_COLUMNS].to_numpy(dtype=float)
     if (not np.isfinite(keys).all() or not (keys == np.floor(keys)).all()
@@ -68,7 +68,7 @@ def calibrated_probabilities(eva, iso):
 
 
 def main():
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", default=os.path.join(base, "predictions", "_heldout_probs.csv"))
     ap.add_argument("--seed", type=int, default=42)

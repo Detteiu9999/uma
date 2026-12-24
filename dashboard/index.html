@@ -10,7 +10,7 @@
 <body>
 <main>
   <header>
-    <div><p class="eyebrow">UMA / BETTING REPORT</p><h1>馬券購入成績</h1><p class="muted">日々の購入記録と確定払戻を、ひとつの画面で。</p></div>
+    <div><p class="eyebrow">UMA / BETTING REPORT</p><h1>馬券購入成績</h1><p class="muted"></p></div>
     <div class="refresh"><button id="refresh" type="button">最新の情報に更新</button><label><input id="auto" type="checkbox" checked> 30秒ごとに自動更新</label><small id="updated">読み込み中…</small></div>
   </header>
   <section class="panel period-panel" aria-label="表示する月・年">
@@ -53,7 +53,7 @@
   </div>
   <section class="panel"><div class="section-heading"><h2>レース別明細</h2><span id="race-count" class="muted"></span></div><p class="muted">レースを開くと、買い目ごとの購入額・払戻額を確認できます。</p><div id="races"></div></section>
   <details id="warnings-panel" class="panel" hidden><summary>読み込めなかった記録</summary><ul id="warnings"></ul></details>
-  <footer>データ元: suggestions/discord_state ・ 払戻: netkeibaの確定払戻テーブル（100円あたり）<br>結果未取得・未対応の返還／特払は未判明として扱います。回収率・収支の計算には結果判明分のみを使用します。</footer>
+  <footer>データ元: suggestions/discord_state ・ 払戻: netkeiba／JRA公式の確定払戻（100円あたり）<br>結果未取得・未対応の返還／特払は未判明として扱います。回収率・収支の計算には結果判明分のみを使用します。</footer>
 </main>
 </body>
 </html>

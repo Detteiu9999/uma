@@ -17,6 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from ipat_auto_bet import parse_bet_combo
+from jra_results import JraPayoutClient
 from schedule_bets import JST, NETKEIBA_RESULT_URL, parse_race_result
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -88,10 +89,19 @@ def validate_payouts(payouts):
     return payouts
 
 
-def fetch_payouts(race_id, session):
-    response = session.get(NETKEIBA_RESULT_URL,
-                           params={"race_id": race_id}, timeout=20)
-    response.raise_for_status()
+def fetch_payouts(race_id, session, race_date=None, jra_client=None):
+    try:
+        response = session.get(NETKEIBA_RESULT_URL,
+                               params={"race_id": race_id}, timeout=20)
+        response.raise_for_status()
+    except requests.RequestException:
+        if jra_client is None or race_date is None:
+            raise
+        # 通信失敗時は公式の確定払戻で補完する（購入時オッズは使用しない）。
+        try:
+            return validate_payouts(jra_client.fetch_payouts(race_id, race_date))
+        except RuntimeError as exc:
+            raise ValueError(str(exc)) from exc
     response.encoding = response.apparent_encoding
     # 通常の払戻テーブルだけでは取消馬の返還や特払を正しく評価できない。
     text = BeautifulSoup(response.text, "html.parser").get_text(" ", strip=True)
@@ -145,6 +155,7 @@ class Dashboard:
 
     def sync_once(self, session, now=None):
         now = now or datetime.now(JST)
+        jra_client = JraPayoutClient(session)
         races, _ = read_races(self.state_dir)
         pending = [r for r in races if (r["bets"] or r["notified"])
                    and datetime.fromisoformat(r["start"]) + timedelta(minutes=20) <= now
@@ -160,7 +171,7 @@ class Dashboard:
                 with self.lock:
                     self.progress = {"running": True, "remaining": len(pending) - index, "race_id": race_id}
                 try:
-                    self.save_payouts(race_id, fetch_payouts(race_id, session))
+                    self.save_payouts(race_id, fetch_payouts(race_id, session, race["date"], jra_client))
                     with self.lock:
                         self.errors.pop(race_id, None)
                 except (requests.RequestException, OSError, ValueError) as exc:

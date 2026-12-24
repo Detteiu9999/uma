@@ -10,12 +10,11 @@ import glob
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_results import load_results, is_hit, PLACE_NAMES
 
 STAKE = 100
 
-base_dir = os.path.dirname(os.path.abspath(__file__))
+base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 suggestions_path = os.path.join(base_dir, "suggestions", "suggested_bets.csv")
 kekka_dir = os.path.join(base_dir, "CSV_kekka")
 

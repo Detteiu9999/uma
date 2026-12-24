@@ -1,0 +1,78 @@
+{
+  "measured_at_jst": "2026-10-24T11:18:18.326825+09:00",
+  "date": "20261024",
+  "model_directory": "E:\\uma\\models\\winner_rank\\versions\\20261024_110701_38893884",
+  "model_sha256": "b9f80bb1ad9053b93a38efc6003716841726984f4644004dc07206a85b099b7f",
+  "training_max_year": 2026,
+  "coefficients": [
+    1.0219017264323471,
+    0.0
+  ],
+  "model_load_seconds": 0.1164052999811247,
+  "race_codes": [
+    "2608040808"
+  ],
+  "repeats_per_race": 3,
+  "saved_only": false,
+  "successful_trials": 3,
+  "failed_trials": 0,
+  "pure_prediction": {
+    "samples": 10,
+    "min_seconds": 0.20484110002871603,
+    "median_seconds": 0.23304909997386858,
+    "p95_seconds": 0.2690317099681124,
+    "max_seconds": 0.2850122000090778
+  },
+  "pipeline_stages": {
+    "odds_seconds": {
+      "samples": 3,
+      "min_seconds": 2.048084400012158,
+      "median_seconds": 2.0718031000578776,
+      "p95_seconds": 2.4741071500233374,
+      "max_seconds": 2.5188076000194997
+    },
+    "prediction_seconds": {
+      "samples": 3,
+      "min_seconds": 0.351546399993822,
+      "median_seconds": 0.3546158999670297,
+      "p95_seconds": 0.39127929002279416,
+      "max_seconds": 0.3953530000289902
+    },
+    "suggestion_seconds": {
+      "samples": 3,
+      "min_seconds": 0.013999100076034665,
+      "median_seconds": 0.014647300005890429,
+      "p95_seconds": 0.015689049975480884,
+      "max_seconds": 0.015804799972102046
+    },
+    "pre_vote_seconds": {
+      "samples": 3,
+      "min_seconds": 2.415198199916631,
+      "median_seconds": 2.4848276999546215,
+      "p95_seconds": 2.8493514600559138,
+      "max_seconds": 2.8898541000671685
+    },
+    "full_seconds": {
+      "samples": 3,
+      "min_seconds": 2.418251399998553,
+      "median_seconds": 2.4874595999717712,
+      "p95_seconds": 2.8528757100575604,
+      "max_seconds": 2.8934775000670925
+    }
+  },
+  "minimum_ipat_budget_after_1s_polling": 21.11014589993283,
+  "deadline_assumption": "IPAT closes 60 seconds before scheduled start; process begins 85 seconds before start",
+  "ipat_vote_measured": false,
+  "authenticated_ipat_requests": 0,
+  "purchases": 0,
+  "ipat_request_count_when_logged_in": 2,
+  "ipat_request_count_when_stale": 5,
+  "jra_request_timeout_seconds": 20,
+  "ipat_request_timeout_seconds": 30,
+  "limitations": [
+    "IPAT confirmation/commit network latency is not measured",
+    "relogin, shared-session lock waits and network tails can consume the remaining budget",
+    "small sample timing outside the exact closing-time peak is not a deadline guarantee",
+    "Discord is excluded: production purchases before sending Discord messages"
+  ]
+}
